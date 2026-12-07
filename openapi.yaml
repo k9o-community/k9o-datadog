@@ -1,0 +1,860 @@
+openapi: "3.1.0"
+info:
+  title: Datadog Runtime API
+  description: |
+    Runtime API of the Datadog extension. It serves one route,
+    `GET /sync/status`, which returns the connection and monitor-sync state of one
+    connected Datadog site from the project's own tables. It makes no Datadog call
+    and returns no keys or tokens.
+
+    The other operations in this document (install, key rotation, metric, log and
+    event submission and search, monitor management, the monitor-alert webhook and
+    the sync routes other than `/sync/status`) have no handler registered.
+  version: "1.1.2"
+  contact:
+    name: Kilimanjaro
+    url: https://kilimanjaro.dev
+
+servers:
+  - url: "{baseUrl}/@{projectSlug}/extensions/datadog/v1"
+    description: Datadog runtime API (project-scoped, v2.5.68 URL grammar)
+    variables:
+      baseUrl:
+        default: "https://{orgSlug}.api.k9o.io"
+        description: Org-scoped API base per subdomain routing mode
+      projectSlug:
+        default: "my-project"
+        description: Project slug (kebab-case; `[a-z][a-z0-9-]{1,62}`)
+
+tags:
+  - name: install
+    description: Install / uninstall / key-rotation lifecycle
+  - name: metrics
+    description: Metric submission and queries
+  - name: logs
+    description: Log submission and search
+  - name: events
+    description: Event submission and search
+  - name: monitors
+    description: Monitor management
+  - name: webhook
+    description: Monitor-alert webhook
+  - name: sync
+    description: Sync status and other sync routes
+
+paths:
+
+  # ---------------------------------------------------------------------------
+  # Install lifecycle
+  # ---------------------------------------------------------------------------
+
+  /install:
+    post:
+      operationId: install_create
+      x-k9o-method: "lifecycle.install"
+      summary: Install Datadog integration
+      description: No handler is registered for this operation.
+      tags: [install]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [api_key, app_key, site]
+              properties:
+                api_key:
+                  type: string
+                  description: Datadog API key (org-scoped; from Organization Settings → API Keys)
+                app_key:
+                  type: string
+                  description: Datadog Application key (user-scoped; from Organization Settings → Application Keys)
+                site:
+                  type: string
+                  enum: [us1, us3, us5, eu1, ap1]
+                  description: Datadog regional site; locked at install (IS the data-residency binding)
+                webhook_secret:
+                  type: string
+                  description: |
+                    Shared secret for opt-in monitor-alert webhook HMAC verification.
+                    Required when `monitor_alert_webhook_enabled` is true.
+                monitor_alert_webhook_enabled:
+                  type: boolean
+                  default: false
+                  description: Enable opt-in monitor-alert webhook ingress route
+                smoke_test:
+                  type: boolean
+                  default: true
+                  description: Call /api/v1/validate to confirm API key reachability before persisting
+      responses:
+        "200":
+          description: Installed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [installed, site]
+                properties:
+                  installed: { type: boolean }
+                  site: { type: string, enum: [us1, us3, us5, eu1, ap1] }
+                  smoke_test_ok: { type: boolean, nullable: true }
+                  webhook_endpoint:
+                    type: string
+                    nullable: true
+                    description: Opt-in webhook receive endpoint when monitor_alert_webhook_enabled is true
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /uninstall:
+    post:
+      operationId: install_remove
+      x-k9o-method: "lifecycle.uninstall"
+      summary: Uninstall Datadog integration
+      description: No handler is registered for this operation.
+      tags: [install]
+      responses:
+        "200":
+          description: Uninstalled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed]
+                properties:
+                  removed: { type: boolean }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /keys/rotate:
+    post:
+      operationId: keys_rotate
+      x-k9o-method: "keys.rotate"
+      summary: Rotate API key + Application key
+      description: No handler is registered for this operation.
+      tags: [install]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                api_key:
+                  type: string
+                  description: New API key (omit to keep existing)
+                app_key:
+                  type: string
+                  description: New Application key (omit to keep existing)
+                webhook_secret:
+                  type: string
+                  description: New webhook shared-secret (omit to keep existing)
+      responses:
+        "200":
+          description: Keys rotated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rotated]
+                properties:
+                  rotated: { type: boolean }
+                  rotated_at: { type: integer, format: int64 }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  # ---------------------------------------------------------------------------
+  # Metrics
+  # ---------------------------------------------------------------------------
+
+  /metrics/submit:
+    post:
+      operationId: metrics_submit
+      x-k9o-method: "metrics.submit"
+      summary: Submit metric series to Datadog
+      description: No handler is registered for this operation.
+      tags: [metrics]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MetricsSubmitRequest" }
+      responses:
+        "202":
+          description: Metrics accepted by Datadog
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetricsSubmitResponse" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /metrics/query:
+    post:
+      operationId: metrics_query
+      x-k9o-method: "metrics.query"
+      summary: Query Datadog metric series
+      description: No handler is registered for this operation.
+      tags: [metrics]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query, from, to]
+              properties:
+                query:
+                  type: string
+                  description: "Datadog metrics query (e.g. 'sum:system.cpu.user{env:prod}.as_count()')"
+                from:
+                  type: integer
+                  format: int64
+                  description: Start of query window (Unix epoch seconds)
+                to:
+                  type: integer
+                  format: int64
+                  description: End of query window (Unix epoch seconds)
+      responses:
+        "200":
+          description: Metric series results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  series:
+                    type: array
+                    items: { $ref: "#/components/schemas/MetricSeries" }
+                  from_date: { type: integer, format: int64 }
+                  to_date: { type: integer, format: int64 }
+                  query: { type: string }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  # ---------------------------------------------------------------------------
+  # Logs
+  # ---------------------------------------------------------------------------
+
+  /logs/submit:
+    post:
+      operationId: logs_submit
+      x-k9o-method: "logs.submit"
+      summary: Submit structured logs to Datadog Log Management
+      description: No handler is registered for this operation.
+      tags: [logs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [logs]
+              properties:
+                logs:
+                  type: array
+                  minItems: 1
+                  items: { $ref: "#/components/schemas/LogEntry" }
+      responses:
+        "202":
+          description: Logs accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted: { type: boolean }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /logs/search:
+    post:
+      operationId: logs_search
+      x-k9o-method: "logs.search"
+      summary: Search Datadog logs
+      description: No handler is registered for this operation.
+      tags: [logs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query, from, to]
+              properties:
+                query:
+                  type: string
+                  description: "Datadog log search query (e.g. 'service:api status:error')"
+                from:
+                  type: string
+                  format: date-time
+                  description: Start of search window (ISO 8601)
+                to:
+                  type: string
+                  format: date-time
+                  description: End of search window (ISO 8601)
+                limit:
+                  type: integer
+                  default: 300
+                  maximum: 1000
+      responses:
+        "200":
+          description: Log search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logs:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+                  meta:
+                    type: object
+                    properties:
+                      elapsed: { type: integer }
+                      status: { type: string }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  # ---------------------------------------------------------------------------
+  # Events
+  # ---------------------------------------------------------------------------
+
+  /events/submit:
+    post:
+      operationId: events_submit
+      x-k9o-method: "events.submit"
+      summary: Submit a Datadog event
+      description: No handler is registered for this operation.
+      tags: [events]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, text]
+              properties:
+                title: { type: string, description: "Event title" }
+                text: { type: string, description: "Event body text" }
+                priority:
+                  type: string
+                  enum: [normal, low]
+                  default: normal
+                alert_type:
+                  type: string
+                  enum: [error, warning, info, success]
+                  default: info
+                tags:
+                  type: array
+                  items: { type: string }
+                date_happened:
+                  type: integer
+                  format: int64
+                  description: Unix epoch seconds; defaults to now
+      responses:
+        "202":
+          description: Event posted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted: { type: boolean }
+                  event_id: { type: integer }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /events/search:
+    post:
+      operationId: events_search
+      x-k9o-method: "events.search"
+      summary: Search Datadog events
+      description: No handler is registered for this operation.
+      tags: [events]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query, start, end]
+              properties:
+                query: { type: string, description: "Datadog events search query" }
+                start:
+                  type: integer
+                  format: int64
+                  description: Start of search window (Unix epoch seconds)
+                end:
+                  type: integer
+                  format: int64
+                  description: End of search window (Unix epoch seconds)
+                priority:
+                  type: string
+                  enum: [normal, low]
+      responses:
+        "200":
+          description: Event search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  # ---------------------------------------------------------------------------
+  # Monitors
+  # ---------------------------------------------------------------------------
+
+  /monitors:
+    post:
+      operationId: monitors_create
+      x-k9o-method: "monitors.create"
+      summary: Create a Datadog monitor
+      description: No handler is registered for this operation.
+      tags: [monitors]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MonitorCreateRequest" }
+      responses:
+        "201":
+          description: Monitor created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitorMutationResponse" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /monitors/{monitor_id}:
+    put:
+      operationId: monitors_update
+      x-k9o-method: "monitors.update"
+      summary: Update a Datadog monitor
+      description: No handler is registered for this operation.
+      tags: [monitors]
+      parameters:
+        - { name: monitor_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MonitorUpdateRequest" }
+      responses:
+        "200":
+          description: Monitor updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitorMutationResponse" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+    delete:
+      operationId: monitors_delete
+      x-k9o-method: "monitors.delete"
+      summary: Delete a Datadog monitor
+      description: No handler is registered for this operation.
+      tags: [monitors]
+      parameters:
+        - { name: monitor_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Monitor deleted (or MC-pending)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitorMutationResponse" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /monitors/{monitor_id}/mute:
+    post:
+      operationId: monitors_mute
+      x-k9o-method: "monitors.mute"
+      summary: Mute a Datadog monitor
+      description: No handler is registered for this operation.
+      tags: [monitors]
+      parameters:
+        - { name: monitor_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                end:
+                  type: integer
+                  format: int64
+                  description: Mute end time (Unix epoch seconds; omit for indefinite)
+      responses:
+        "200":
+          description: Monitor muted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitorMutationResponse" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /monitors/{monitor_id}/unmute:
+    post:
+      operationId: monitors_unmute
+      x-k9o-method: "monitors.unmute"
+      summary: Unmute a Datadog monitor
+      description: No handler is registered for this operation.
+      tags: [monitors]
+      parameters:
+        - { name: monitor_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Monitor unmuted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitorMutationResponse" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  # ---------------------------------------------------------------------------
+  # Webhook (opt-in)
+  # ---------------------------------------------------------------------------
+
+  /webhooks/monitor-alert:
+    post:
+      operationId: webhook_monitor_alert_receive
+      x-k9o-method: "webhooks.receive"
+      summary: Receive Datadog monitor-alert webhook (opt-in)
+      description: No handler is registered for this operation.
+      tags: [webhook]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Raw Datadog monitor-alert webhook payload (vendor-specific shape)
+              additionalProperties: true
+      responses:
+        "200":
+          description: Event processed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted: { type: boolean }
+                  event_id: { type: string }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  # ---------------------------------------------------------------------------
+  # Sync state
+  # ---------------------------------------------------------------------------
+
+  /sync/state:
+    get:
+      operationId: sync_state_get
+      x-k9o-method: "sync.state"
+      summary: Get monitor-sync state
+      description: No handler is registered for this operation.
+      tags: [sync]
+      responses:
+        "200":
+          description: Sync state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncState" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /sync/status:
+    get:
+      operationId: sync_status_get
+      x-k9o-method: "sync.status"
+      summary: Get the connection and sync state of one connected Datadog site
+      description: Reads the project's own tables; makes no Datadog call. Never returns keys or tokens.
+      tags: [sync]
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          description: The connected Datadog site (us1, us3, us5, eu1, ap1).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Connection and sync state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncStatus" }
+        "400":
+          description: account_id missing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+        "404":
+          description: No such Datadog site connected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /sync/trigger:
+    post:
+      operationId: sync_trigger
+      x-k9o-method: "sync.trigger"
+      summary: Trigger immediate monitor-sync pull
+      description: No handler is registered for this operation.
+      tags: [sync]
+      responses:
+        "202":
+          description: Sync triggered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [triggered]
+                properties:
+                  triggered: { type: boolean }
+                  triggered_at: { type: integer, format: int64 }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+components:
+  schemas:
+
+    K9oErrorEnvelope:
+      type: object
+      description: |
+        The Kilimanjaro error envelope: a `code` (a `K9O_*` platform code or a `DATADOG_*` extension code), a `message`, and optionally a `correlationId` and `details`.
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        correlationId: { type: string }
+        retryAfterSeconds:
+          type: integer
+          nullable: true
+          description: Present when code is DATADOG_API_RATE_LIMITED
+        details:
+          type: object
+          additionalProperties: true
+
+    MetricPoint:
+      type: array
+      description: "[Unix timestamp (seconds), value]"
+      items: { type: number }
+      minItems: 2
+      maxItems: 2
+
+    MetricSeriesInput:
+      type: object
+      required: [metric, points]
+      properties:
+        metric:
+          type: string
+          description: "Metric name (e.g. 'business.form_submissions')"
+        points:
+          type: array
+          items: { $ref: "#/components/schemas/MetricPoint" }
+        type:
+          type: string
+          enum: [gauge, count, rate, distribution, histogram]
+          default: gauge
+        tags:
+          type: array
+          items: { type: string }
+          description: Resource tags (e.g. ["env:prod", "team:revenue"])
+        host:
+          type: string
+          description: Override host tag
+
+    MetricSeries:
+      type: object
+      properties:
+        metric: { type: string }
+        display_name: { type: string }
+        pointlist:
+          type: array
+          items:
+            type: array
+            items: { type: number }
+        start: { type: integer, format: int64 }
+        end: { type: integer, format: int64 }
+        length: { type: integer }
+        scope: { type: string }
+        unit:
+          type: array
+          items:
+            type: object
+            properties:
+              family: { type: string }
+              name: { type: string }
+              short_name: { type: string }
+
+    MetricsSubmitRequest:
+      type: object
+      required: [series]
+      properties:
+        series:
+          type: array
+          items: { $ref: "#/components/schemas/MetricSeriesInput" }
+          minItems: 1
+
+    MetricsSubmitResponse:
+      type: object
+      required: [accepted, intake_uuid]
+      properties:
+        accepted: { type: boolean }
+        intake_uuid: { type: string }
+
+    LogEntry:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        ddsource:
+          type: string
+          description: "Log source (e.g. 'k9o-pathmaker')"
+        ddtags:
+          type: string
+          description: Comma-separated tags
+        hostname: { type: string }
+        service: { type: string }
+        level:
+          type: string
+          enum: [debug, info, warn, error, critical]
+          default: info
+
+    MonitorCreateRequest:
+      type: object
+      required: [type, query, name]
+      properties:
+        type:
+          type: string
+          enum: [metric alert, service check, event alert, query alert, composite]
+          description: Datadog monitor type
+        query:
+          type: string
+          description: "Datadog monitor query (e.g. 'avg(last_5m):avg:system.cpu.user{*} > 80')"
+        name: { type: string }
+        message:
+          type: string
+          description: Notification message (supports @mentions and template variables)
+        tags:
+          type: array
+          items: { type: string }
+        options:
+          type: object
+          additionalProperties: true
+          description: Monitor-type-specific options (thresholds, notify_audit, etc.)
+
+    MonitorUpdateRequest:
+      type: object
+      properties:
+        name: { type: string }
+        message: { type: string }
+        query: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        options:
+          type: object
+          additionalProperties: true
+
+    MonitorMutationResponse:
+      type: object
+      required: [monitor_id]
+      properties:
+        monitor_id: { type: string }
+        mcPending:
+          type: boolean
+          description: True when operation entered the approval review queue
+        mcJobId:
+          type: string
+          nullable: true
+          description: Review job ID when mcPending is true
+
+    SyncStatus:
+      type: object
+      required: [site, monitor_count, lag_monitors]
+      properties:
+        site: { type: string }
+        installed_at: { type: integer, format: int64, description: Unix seconds }
+        last_event_at: { type: integer, format: int64, description: Unix seconds }
+        last_health_check_at: { type: integer, format: int64, description: Unix seconds }
+        last_monitor_sync_at: { type: integer, format: int64, description: Unix seconds }
+        monitor_count: { type: integer }
+        lag_monitors: { type: integer }
+        last_sync_failed:
+          type: boolean
+          description: True when the last monitor sync failed. The error text is never returned.
+
+    SyncState:
+      type: object
+      required: [site]
+      properties:
+        site: { type: string, enum: [us1, us3, us5, eu1, ap1] }
+        installed_at: { type: integer, format: int64 }
+        last_monitor_sync_at: { type: integer, format: int64, nullable: true }
+        last_monitor_sync_status:
+          type: string
+          enum: [ok, failed, never]
+        lag_monitors: { type: integer, description: "Monitors not yet synced since last pull" }
+        last_error:
+          type: string
+          nullable: true
+          description: Last error message from failed sync tick
+        monitor_count: { type: integer }
